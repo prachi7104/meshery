@@ -1,0 +1,43 @@
+name: Verify 27652
+on:
+  push:
+    branches: [exp-meshery-27652]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: afe654fc3fac5bb0d4cf000b7b160e8fa8acc73c
+          persist-credentials: false
+      - name: Verify exact candidate
+        id: candidate
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "afe654fc3fac5bb0d4cf000b7b160e8fa8acc73c"
+          git log -1 --format=%H
+          git diff --exit-code
+          echo "a29e8d11fce37984cc68fa16bb9ef28b4b67d7be5c61056c42e4945e5feeb7c4  server/models/remote_provider.go" | sha256sum --check
+          echo "c6608989d57e1beedc03d0903b72a7d4bfa6c15d342cd6d6de1ca1693cc02a54  server/models/remote_provider_workspaces_test.go" | sha256sum --check
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Focused workspace regressions
+        run: go test -short -race -count=1 -v ./server/models -run '^TestRemoteProvider(WorkspaceCollections|GetWorkspaces|GetViewsOfWorkspace|GetTeamsOfWorkspace)'
+      - name: Workspace handler integration
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -short -race -count=1 -v ./server/handlers -run 'Workspace'
+      - name: Models package
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -short -race -count=1 ./server/models
+      - name: Go lint
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.12.2
+          working-directory: server
+          args: --config=../.github/.golangci.yml --timeout=10m ./models
