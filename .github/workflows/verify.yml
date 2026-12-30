@@ -1,0 +1,45 @@
+name: Verify 27652
+on:
+  push:
+    branches: [exp-meshery-27652-lint]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: faa6fa529a0da138153c71e5b2ebcd680a1e6e65
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        id: candidate
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "faa6fa529a0da138153c71e5b2ebcd680a1e6e65"
+          git log -1 --format=%H
+          git diff --exit-code
+          echo "bb03ffb450a2027b10596438ab03e41efefe97266112340508c3d832a235ed63  server/models/remote_provider.go" | sha256sum --check
+          echo "0f1794d342abdffd0a05ca2561874a4653a202b6c6a24903940ede76da399663  server/models/remote_provider_workspaces_test.go" | sha256sum --check
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Focused workspace regressions
+        run: go test -short -race -count=1 -v ./server/models -run '^TestRemoteProvider(WorkspaceCollections|GetWorkspaces|GetViewsOfWorkspace|GetTeamsOfWorkspace)'
+      - name: Workspace handler integration
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -short -race -count=1 -v ./server/handlers -run 'Workspace'
+      - name: Models package
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: go test -short -race -count=1 ./server/models
+      - name: Go lint on changed lines
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.12.2
+          working-directory: server
+          args: --config=../.github/.golangci.yml --timeout=10m --new-from-rev=7f2301b4dde133f6fd9f45a33c8784d301b16cd5 ./models
