@@ -1,0 +1,66 @@
+name: Verify 27651
+on:
+  push:
+    branches: [exp-meshery-27651-type-comparison]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ecc64dd0631c19e3e05b2e3c6ed67b01a3ca0431
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        id: candidate
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "ecc64dd0631c19e3e05b2e3c6ed67b01a3ca0431"
+          test "$(git rev-parse HEAD^{tree})" = "02cd77d4b34cbe044c16db53aba470d90c9850f6"
+          git diff --exit-code
+          echo "f4ea93ed787329f5bce4ba9c962e00dc59dec152efa07c877a6cd0e06c8930a5  ui/components/performance/index.tsx" | sha256sum --check
+          echo "ded7698e83246085c42ef48d410133670923649873c551664e1a86c351ea2325  ui/components/performance/performance-handlers.ts" | sha256sum --check
+          echo "a8a9c4916c92732b19c6765f3ecc895aea8f738554d9e80e37122dc69b5df65b  ui/components/performance/performance-handlers.test.ts" | sha256sum --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        working-directory: ui
+        run: npm ci --no-audit --no-fund
+      - name: Compare TypeScript diagnostics for the handler, tests and component
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        working-directory: ui
+        shell: bash
+        run: |
+          cat > tsconfig.review.json <<'EOF'
+          {"extends":"./tsconfig.json","include":["next-env.d.ts","components/performance/index.tsx","components/performance/performance-handlers.ts","components/performance/performance-handlers.test.ts"]}
+          EOF
+          check() {
+            node_modules/.bin/tsc --project tsconfig.review.json --noEmit --incremental false --pretty false > "$1" 2>&1
+          }
+          if check "$RUNNER_TEMP/current"; then echo 'TypeScript passed'; exit 0; else test "$?" -eq 2; fi
+          echo "Candidate diagnostics"
+          grep -E 'components/performance/(performance-handlers|index)' "$RUNNER_TEMP/current" | head -20 || true
+          git checkout --detach 6290edf5ca8a059c8576aa78e1ba10fef257f2e2
+          test "$(git rev-parse HEAD)" = "6290edf5ca8a059c8576aa78e1ba10fef257f2e2"
+          if check "$RUNNER_TEMP/base"; then echo "Only candidate failed"; exit 1; else test "$?" -eq 2; fi
+          echo "Base diagnostics"
+          grep -E 'components/performance/(performance-handlers|index)' "$RUNNER_TEMP/base" | head -20 || true
+          for rev in base current; do
+            sed -E 's/\([0-9]+,[0-9]+\): error/ : error/' "$RUNNER_TEMP/$rev" | sort > "$RUNNER_TEMP/$rev.sorted"
+          done
+          echo 'New diagnostics'
+          comm -13 "$RUNNER_TEMP/base.sorted" "$RUNNER_TEMP/current.sorted" > "$RUNNER_TEMP/new"
+          head -25 "$RUNNER_TEMP/new"
+          test ! -s "$RUNNER_TEMP/new"
+          echo "No new diagnostics. Existing TypeScript errors remain."
+          for rev in base current; do
+            echo "$rev errors"
+            grep -c 'error TS' "$RUNNER_TEMP/$rev"
+          done
+          test "$(grep -c 'error TS' "$RUNNER_TEMP/current")" -le "$(grep -c 'error TS' "$RUNNER_TEMP/base")"
+          if grep -E 'performance-handlers.ts|performance-handlers.test.ts.*TS2379' "$RUNNER_TEMP/current"; then exit 1; fi
