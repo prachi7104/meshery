@@ -7280,14 +7280,17 @@ func (l *RemoteProvider) GetWorkspaces(token, page, pageSize, search, order, fil
 	return nil, ErrFetch(fmt.Errorf("failed to get workspaces"), "Workspaces", resp.StatusCode)
 }
 
+func workspacePageNumber(page string) (int, error) {
+	if page == "" {
+		return 0, nil
+	}
+	return strconv.Atoi(page)
+}
+
 func emptyWorkspacePageResponse(page string) ([]byte, error) {
-	pageNumber := 0
-	if page != "" {
-		parsedPage, err := strconv.Atoi(page)
-		if err != nil {
-			return nil, err
-		}
-		pageNumber = parsedPage
+	pageNumber, err := workspacePageNumber(page)
+	if err != nil {
+		return nil, err
 	}
 
 	return json.Marshal(&workspace.WorkspacePage{
@@ -7295,6 +7298,21 @@ func emptyWorkspacePageResponse(page string) ([]byte, error) {
 		PageSize:   0,
 		TotalCount: 0,
 		Workspaces: []workspace.AvailableWorkspace{},
+	})
+}
+
+// The generated collection pages use omitempty. Keep the zero counts and
+// empty array explicit so clients can consume a 204 as a normal JSON page.
+func emptyWorkspaceCollectionPage(page, collection string) ([]byte, error) {
+	pageNumber, err := workspacePageNumber(page)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]any{
+		"page":       pageNumber,
+		"pageSize":   0,
+		"totalCount": 0,
+		collection:   []any{},
 	})
 }
 
@@ -7608,7 +7626,10 @@ func (l *RemoteProvider) GetEnvironmentsOfWorkspace(req *http.Request, workspace
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		return emptyWorkspaceCollectionPage(page, "environments")
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Environments retrieved from workspace")
 		return bdr, nil
 	}
@@ -7698,7 +7719,10 @@ func (l *RemoteProvider) GetDesignsOfWorkspace(req *http.Request, workspaceID, p
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		return emptyWorkspaceCollectionPage(page, "designs")
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Designs retrieved from workspace")
 		return bdr, nil
 	}
@@ -7796,7 +7820,10 @@ func (l *RemoteProvider) GetViewsOfWorkspace(req *http.Request, workspaceID, pag
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		return emptyWorkspaceCollectionPage(page, "views")
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Views retrieved from workspace")
 		return bdr, nil
 	}
@@ -7934,7 +7961,10 @@ func (l *RemoteProvider) GetTeamsOfWorkspace(req *http.Request, workspaceID, pag
 		l.Log.Error(ErrDataRead(err, "response body"))
 		return nil, err
 	}
-	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		return emptyWorkspaceCollectionPage(page, "teams")
+	}
+	if resp.StatusCode == http.StatusOK {
 		l.Log.Info("Teams retrieved from workspace")
 		return bdr, nil
 	}
