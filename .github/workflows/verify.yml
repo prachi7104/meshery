@@ -1,0 +1,71 @@
+name: Verify 27651
+on:
+  push:
+    branches: [exp-meshery-27651-required-ref]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 58658c2908475180ac38c234ac7074e873032538
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        id: candidate
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "58658c2908475180ac38c234ac7074e873032538"
+          test "$(git rev-parse HEAD^{tree})" = "745f4ffd560e992010a463ce04599719f58c05c1"
+          git diff --exit-code
+          echo "f4ea93ed787329f5bce4ba9c962e00dc59dec152efa07c877a6cd0e06c8930a5  ui/components/performance/index.tsx" | sha256sum --check
+          echo "ded7698e83246085c42ef48d410133670923649873c551664e1a86c351ea2325  ui/components/performance/performance-handlers.ts" | sha256sum --check
+          echo "46941e3f01c60a4e8df78786cdf96486bf1e4d5ab844ba89db8929dd26cd1813  ui/components/performance/performance-handlers.test.ts" | sha256sum --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.x'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        working-directory: ui
+        run: npm ci --no-audit --no-fund
+      - name: Additional Options regression tests
+        working-directory: ui
+        run: node_modules/.bin/vitest run --maxWorkers=2 components/performance/performance-handlers.test.ts
+      - name: Performance form integration
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        working-directory: ui
+        run: node_modules/.bin/vitest run --maxWorkers=2 components/performance/PerformanceForm.test.tsx components/performance/index.test.tsx components/performance/index.sse.test.tsx
+      - name: Lint and formatting
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        working-directory: ui
+        run: |
+          node_modules/.bin/eslint --max-warnings 0 components/performance/index.tsx components/performance/performance-handlers{,.test}.ts
+          node_modules/.bin/prettier --check components/performance/index.tsx components/performance/performance-handlers{,.test}.ts
+      - name: TypeScript check for the handler, tests and component
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        working-directory: ui
+        shell: bash
+        run: |
+          cat > tsconfig.review.json <<'EOF'
+          {"extends":"./tsconfig.json","include":["next-env.d.ts","components/performance/index.tsx","components/performance/performance-handlers.ts","components/performance/performance-handlers.test.ts"]}
+          EOF
+          check() {
+            node_modules/.bin/tsc --project tsconfig.review.json --noEmit --incremental false --pretty false > "$1" 2>&1
+          }
+          if check "$RUNNER_TEMP/current"; then echo 'TypeScript passed'; exit 0; fi
+          echo "Candidate diagnostics"
+          grep -E 'components/performance/(performance-handlers|index)' "$RUNNER_TEMP/current" | head -20 || true
+          git checkout --detach 6290edf5ca8a059c8576aa78e1ba10fef257f2e2
+          test "$(git rev-parse HEAD)" = "6290edf5ca8a059c8576aa78e1ba10fef257f2e2"
+          check "$RUNNER_TEMP/base" || true
+          echo "Base diagnostics"
+          grep -E 'components/performance/(performance-handlers|index)' "$RUNNER_TEMP/base" | head -20 || true
+          for rev in base current; do
+            sed -E 's/\([0-9]+,[0-9]+\): error/ : error/' "$RUNNER_TEMP/$rev" | sort > "$RUNNER_TEMP/$rev.sorted"
+          done
+          echo 'New diagnostics'
+          comm -13 "$RUNNER_TEMP/base.sorted" "$RUNNER_TEMP/current.sorted" | head -25
+          exit 1
