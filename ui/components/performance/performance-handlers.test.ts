@@ -21,11 +21,12 @@ describe('performance-handlers: URL validation state', () => {
   const setDisableTest = vi.fn();
   const setUrlError = vi.fn();
 
+  let additionalOptionsRevision: { current: number };
+
   const buildHandler = (
     additionalOptions = '',
     url = '',
     getUrl?: () => string,
-    additionalOptionsRevision?: { current: number },
   ) =>
     createPerformanceFormChangeHandler({
       setProfileName,
@@ -51,6 +52,7 @@ describe('performance-handlers: URL validation state', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    additionalOptionsRevision = { current: 0 };
   });
 
   it('sets urlError and disableTest to true when an invalid URL is entered', () => {
@@ -209,7 +211,7 @@ describe('performance-handlers: URL validation state', () => {
   });
 
   describe('overlapping additional options changes', () => {
-    const startRead = (revision: { current: number }) => {
+    const startRead = () => {
       let finish!: (content: string) => void;
       class PendingFileReader {
         onload?: (event: { target: { result: string } }) => void;
@@ -220,7 +222,7 @@ describe('performance-handlers: URL validation state', () => {
       }
       vi.stubGlobal('FileReader', PendingFileReader);
       try {
-        buildHandler('', 'https://example.com', undefined, revision)('additional_options')({
+        buildHandler('', 'https://example.com')('additional_options')({
           target: { type: 'file', files: [{ name: 'options.json' }] },
         });
         return finish;
@@ -230,9 +232,8 @@ describe('performance-handlers: URL validation state', () => {
     };
 
     it('keeps the last selected file when an earlier read finishes late', () => {
-      const revision = { current: 0 };
-      const first = startRead(revision);
-      const second = startRead(revision);
+      const first = startRead();
+      const second = startRead();
       second('{"requestPerSecond":20}');
       first('{"requestPerSecond":5}');
 
@@ -242,9 +243,8 @@ describe('performance-handlers: URL validation state', () => {
     });
 
     it('keeps a newer invalid edit and its validation state across renders', () => {
-      const revision = { current: 0 };
-      const finish = startRead(revision);
-      buildHandler('', 'https://example.com', undefined, revision)('additional_options')({
+      const finish = startRead();
+      buildHandler('', 'https://example.com')('additional_options')({
         target: { value: '{' },
       });
       finish('{"requestPerSecond":5}');
@@ -255,9 +255,8 @@ describe('performance-handlers: URL validation state', () => {
     });
 
     it('ignores an older malformed file while the latest read is still pending', () => {
-      const revision = { current: 0 };
-      const first = startRead(revision);
-      const second = startRead(revision);
+      const first = startRead();
+      const second = startRead();
       first('{');
       expect(setAdditionalOptions).not.toHaveBeenCalled();
       expect(setJsonError).not.toHaveBeenCalled();
