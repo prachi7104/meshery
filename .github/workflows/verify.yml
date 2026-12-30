@@ -1,0 +1,28 @@
+name: Observe environment responses
+on:
+  push:
+    branches: [exp-meshery-27652-environment-observation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 09623950104e3ebd552004a2af1f83bb10a78f08
+          persist-credentials: false
+      - name: Check exact test revision and provider
+        run: |
+          test "$(git rev-parse HEAD)" = "09623950104e3ebd552004a2af1f83bb10a78f08"
+          echo "baf9549d8a6a0f44f7ae3bdc90e8fa32dd500ba817c0370e18f2801079882131  server/models/environment_observation_test.go" | sha256sum -c
+          echo "2b4ecf34a5306548355c880b152fc5f6966bf9d1fcb94f93b2d73115b6d50678  server/models/remote_provider.go" | sha256sum -c
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Observe 204 and check 200 and 503 controls
+        run: go test -short -count=1 -v ./server/models -run '^TestEnvironmentNoContentObservation$'
+      - name: Check existing environment handler tests
+        run: go test -short -count=1 -v ./server/handlers -run 'GetEnvironmentsHandler|GetConnectionsOfEnvironmentHandler'
