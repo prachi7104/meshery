@@ -1,0 +1,46 @@
+name: Workspace package lint
+on:
+  push:
+    branches: [exp-meshery-27652-package-lint]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 73b554bae9a66114d34bcd7c19dfec8eccda8d81
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check exact tree
+        id: source
+        run: |
+          test "$(git rev-parse HEAD^)" = "53c4bf7e72c37afb53625e5fa475fbdd3f415b8b"
+          test "$(git rev-parse HEAD^{tree})" = "6588f6a058db80ca8111a79246ebc9ab76824084"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Install project linter
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+      - name: Meshery package lint
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          go run ./server/internal/lint/nomistakes lint
+      - name: Check unchanged upstream package if lint fails
+        if: failure() && steps.source.outcome == 'success'
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          git checkout --detach 53c4bf7e72c37afb53625e5fa475fbdd3f415b8b
+          test "$(git rev-parse HEAD)" = "53c4bf7e72c37afb53625e5fa475fbdd3f415b8b"
+          golangci-lint run --config=.github/.golangci.yml ./server/models
+      - name: Run the repository orderby analyzer on the candidate
+        if: ${ !cancelled() && steps.source.outcome == 'success' }
+        run: |
+          git checkout --detach 73b554bae9a66114d34bcd7c19dfec8eccda8d81
+          test "$(git rev-parse HEAD^{tree})" = "6588f6a058db80ca8111a79246ebc9ab76824084"
+          go run ./server/internal/lint/orderby/cmd/orderbylint ./server/models
