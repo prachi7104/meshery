@@ -1,0 +1,26 @@
+name: Upstream lint baseline 27822
+on:
+  push:
+    branches: [exp-meshery-27822-lint-baseline]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 24eb044f402f968db76e60178530b2a47f3f5bea
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.12.2
+          install-only: true
+      - name: Lint unmodified upstream
+        run: golangci-lint run --config=.github/.golangci.yml ./server/models
