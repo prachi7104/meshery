@@ -1,0 +1,160 @@
+name: Verify 27822
+on:
+  push:
+    branches: [exp-meshery-27822]
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8792a1725e6df12fc0e45a840ab826e389c2bcc0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "8792a1725e6df12fc0e45a840ab826e389c2bcc0"
+          test "$(git rev-parse 'HEAD^{tree}')" = "5294eb66eec1d4f44d85bc774fddd27987246d17"
+          test "$(git rev-parse HEAD^)" = "24eb044f402f968db76e60178530b2a47f3f5bea"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l server/models/remote_provider.go server/models/remote_provider_environments_test.go)"
+      - name: Environment regressions
+        run: go test -short -race -count=1 -v ./server/models -run '^TestRemoteProvider(EnvironmentCollections|GetWorkspaces|CallsKeep)'
+      - name: New tests must fail on the unfixed provider
+        run: |
+          git checkout -q HEAD^ -- server/models/remote_provider.go
+          if go test -short -count=1 -v ./server/models -run '^TestRemoteProviderEnvironmentCollections$' > out.txt 2>&1; then cat out.txt; exit 1; fi
+          cat out.txt; grep -q 'FAIL: TestRemoteProviderEnvironmentCollections/environments/requestedPage' out.txt
+          grep -q 'FAIL: TestRemoteProviderEnvironmentCollections/connections/requestedPage' out.txt
+  models-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8792a1725e6df12fc0e45a840ab826e389c2bcc0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "8792a1725e6df12fc0e45a840ab826e389c2bcc0"
+          test "$(git rev-parse 'HEAD^{tree}')" = "5294eb66eec1d4f44d85bc774fddd27987246d17"
+          test "$(git rev-parse HEAD^)" = "24eb044f402f968db76e60178530b2a47f3f5bea"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Models package
+        run: go test -short -race -count=1 ./server/models
+  handlers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8792a1725e6df12fc0e45a840ab826e389c2bcc0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "8792a1725e6df12fc0e45a840ab826e389c2bcc0"
+          test "$(git rev-parse 'HEAD^{tree}')" = "5294eb66eec1d4f44d85bc774fddd27987246d17"
+          test "$(git rev-parse HEAD^)" = "24eb044f402f968db76e60178530b2a47f3f5bea"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Add the CI-only handler probe
+        run: |
+          git fetch -q --depth=1 origin exp-meshery-27822
+          git show FETCH_HEAD:ci27822/probe_test.go > server/handlers/environment_pages_probe_test.go
+      - name: Environment handler integration
+        run: go test -short -race -count=1 -v ./server/handlers -run 'Environment'
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8792a1725e6df12fc0e45a840ab826e389c2bcc0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "8792a1725e6df12fc0e45a840ab826e389c2bcc0"
+          test "$(git rev-parse 'HEAD^{tree}')" = "5294eb66eec1d4f44d85bc774fddd27987246d17"
+          test "$(git rev-parse HEAD^)" = "24eb044f402f968db76e60178530b2a47f3f5bea"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a
+        with:
+          version: v2.12.2
+          working-directory: server
+          args: --config=../.github/.golangci.yml --timeout=10m --new-from-rev=24eb044f402f968db76e60178530b2a47f3f5bea ./models
+      - name: Whole-package lint matches unmodified upstream
+        run: |
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          run() { golangci-lint run --config=.github/.golangci.yml --output.text.path=stdout ./server/models | grep -oE '^[^ ]+\.go:.*' | sed -E 's/:[0-9]+:[0-9]+:/:/' | sort || true; }
+          run > ../cand.txt
+          git checkout -q --detach HEAD^
+          run > ../base.txt
+          echo "candidate:"; cat ../cand.txt; echo "upstream base:"; cat ../base.txt
+          test -s ../base.txt
+          diff ../base.txt ../cand.txt
+  with-27707:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 8792a1725e6df12fc0e45a840ab826e389c2bcc0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "8792a1725e6df12fc0e45a840ab826e389c2bcc0"
+          test "$(git rev-parse 'HEAD^{tree}')" = "5294eb66eec1d4f44d85bc774fddd27987246d17"
+          test "$(git rev-parse HEAD^)" = "24eb044f402f968db76e60178530b2a47f3f5bea"
+          git diff --exit-code
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Add the CI-only handler probe
+        run: |
+          git fetch -q --depth=1 origin exp-meshery-27822
+          git show FETCH_HEAD:ci27822/probe_test.go > server/handlers/environment_pages_probe_test.go
+      - name: Three-way merge of 27707 at e5278d87
+        run: |
+          set -e
+          raw=https://raw.githubusercontent.com/meshery/meshery
+          for f in server/models/remote_provider.go server/models/remote_provider_workspaces_test.go; do
+            curl -fsSL "$raw/53c4bf7e72c37afb53625e5fa475fbdd3f415b8b/$f" -o ../base.go
+            curl -fsSL "$raw/e5278d87f29b8f1c7da4c2794b7497f6ef4f4803/$f" -o ../pr.go
+            git merge-file "$f" ../base.go ../pr.go
+          done
+          git diff --stat
+          grep -c 'emptyWorkspaceCollectionPage\|emptyCollectionPageResponse' server/models/remote_provider.go
+      - name: Both sets of tests
+        run: |
+          go vet ./server/models
+          go test -short -count=1 -v ./server/models -run '^TestRemoteProvider(EnvironmentCollections|WorkspaceCollections|GetWorkspaces)'
+          go test -short -count=1 -v ./server/handlers -run 'Environment|Workspace'
