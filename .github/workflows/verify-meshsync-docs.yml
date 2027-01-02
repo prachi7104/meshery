@@ -1,0 +1,63 @@
+name: Verify MeshSync diagnostics
+on:
+  push:
+    branches: [verify/meshsync-diagnostics-2]
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            docs
+            .github/verify
+          fetch-depth: 3
+          persist-credentials: false
+      - run: git log -1 --format='candidate %H tree %T' HEAD^
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docs/go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install Dart Sass as in the upstream preview
+        run: |
+          curl -fsSL https://github.com/sass/dart-sass/releases/download/1.79.5/dart-sass-1.79.5-linux-x64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
+      - run: npm ci
+        working-directory: docs
+      - name: Compare markdownlint findings with the base
+        working-directory: docs
+        run: |
+          files="content/en/concepts/architecture/meshsync.md content/en/guides/infrastructure-management/configuring-operator-meshsync-broker.md"
+          for file in $files; do
+            mkdir -p "$RUNNER_TEMP/base/docs/$(dirname "$file")"
+            git show "HEAD^^:docs/$file" > "$RUNNER_TEMP/base/docs/$file"
+          done
+          for root in "$RUNNER_TEMP/base/docs" "$PWD"; do
+            (cd "$root" && "$GITHUB_WORKSPACE/docs/node_modules/.bin/markdownlint-cli2" $files) > "$root/lint.log" 2>&1 || test "$?" = 1
+            cat "$root/lint.log" | tail -8
+            sed -nE 's/:[0-9]+(:[0-9]+)? / /p' "$root/lint.log" | sort > "$root/findings"
+          done
+          diff -u "$RUNNER_TEMP/base/docs/findings" findings
+      - name: Render Hugo
+        working-directory: docs
+        env:
+          HUGO_ENVIRONMENT: production
+          HUGO_ENV: production
+          HUGO_PREVIEW: "true"
+        run: npm run build:production -- --baseURL https://docs.meshery.io/
+      - name: Check rendered content and anchors
+        working-directory: docs
+        run: |
+          python3 -m pip install --quiet beautifulsoup4
+          python3 ../.github/verify/inspect.py
+      - name: Check site links with the repository configuration
+        working-directory: docs
+        run: |
+          go run github.com/wjdp/htmltest@v0.17.0 --conf .htmltest.yml public > "$RUNNER_TEMP/links.log" 2>&1 || { tail -30 "$RUNNER_TEMP/links.log"; exit 1; }
+          tail -10 "$RUNNER_TEMP/links.log"
