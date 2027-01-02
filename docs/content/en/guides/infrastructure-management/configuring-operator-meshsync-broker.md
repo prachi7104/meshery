@@ -313,7 +313,7 @@ The `MeshSync` resource's `status` reports where MeshSync is publishing (`publis
 
 Set `release_ns` and `meshsync` in the examples to the running MeshSync Deployment's namespace and name.
 
-MeshSync serves two HTTP endpoints on port `11000` from the moment the process starts:
+MeshSync v1.0.3 serves two HTTP endpoints on port `11000` at startup:
 
 - `GET /healthz` - liveness. Returns `200` while the process is alive, even before (or without) a Broker connection.
 - `GET /readyz` - startup readiness; see below for its semantics.
@@ -326,7 +326,7 @@ curl -sS http://127.0.0.1:11000/healthz
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:11000/readyz
 ```
 
-`/readyz` means "initial Broker connection established", not "currently
+In v1.0.3, `/readyz` means "initial Broker connection established", not "currently
 connected to the Broker" or "informer caches fully primed". After the initial
 connection, NATS reconnects are handled independently. Use the connection's
 **Diagnostics** section and MeshSync/Meshery Server logs to check current
@@ -335,6 +335,46 @@ Broker connectivity.
 The operator-managed Deployment currently ships an exec-based liveness probe (it periodically runs `./meshery-meshsync -h`) and intentionally no readiness probe, since no Kubernetes Service routes traffic to MeshSync. If you run MeshSync under your own management (outside the Operator), wire HTTP probes to port `11000`: `/healthz` for liveness and, if you want Broker-connection state surfaced in pod conditions, `/readyz` for readiness.
 
 The port is fixed at `11000` and is not configurable.
+
+### Discovery diagnostics in development builds
+
+MeshSync v1.0.3 serves only `/healthz` and `/readyz`. These checks require a
+development build with the
+[diagnostic handlers](https://github.com/meshery/meshsync/blob/a926e0b2baeca5c7d850fba905a532efb4b4c941/pkg/lib/meshsync/health.go).
+In that build, `/readyz` also returns `503` when the Broker disconnects.
+
+If a resource is missing in Meshery, keep the port forward above running.
+Compare what MeshSync watches, what it caches and what its output queue drops.
+
+```bash
+curl -i http://127.0.0.1:11000/statusz
+curl -i http://127.0.0.1:11000/inventoryz
+curl -sS http://127.0.0.1:11000/metrics |
+  grep -E '^meshsync_(broker_connected|queue_depth|queue_drops_total)'
+```
+
+During startup, `/statusz` and `/inventoryz` each return HTTP `503` with
+`{"status":"starting"}` until their respective providers are registered.
+Retry after discovery starts. You can already query `/metrics` for
+`meshsync_broker_connected` (1 for connected, 0 for disconnected).
+
+1. **Check discovery.** In `/statusz`, look for the resource in
+   `watchedResources`, for example `pods.v1.` for core v1 Pods. If it is
+   missing, check the [watch-list](#scoping-discovery-with-the-watch-list)
+   and any `lastDiscoveryError`. In tiered mode, `tier3Active` and
+   `tier3Delegated` identify the active and delegated pipelines.
+   `lastResyncAt` marks the start of the last resync.
+2. **Check the cache.** In `/inventoryz`, `resources` counts objects in
+   local informer stores by resource type. `totalObjects` sums those counts.
+   A watched type can have zero cached objects while the cache fills.
+   Use the Kubernetes API for a cluster-wide count.
+3. **Check delivery.** Compare two `/metrics` samples. `meshsync_queue_depth`
+   reports the current queue depth. A rise in
+   `meshsync_queue_drops_total{reason="queue_full"}` means the queue dropped
+   add or update events at capacity. The `too_large` reason indicates events
+   over the NATS size limit. Queue metrics can be absent before the recorder
+   starts, in file output mode or with a custom recorder that cannot provide
+   snapshots. Treat missing series as unavailable data.
 
 ### Broker connectivity at startup
 

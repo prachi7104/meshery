@@ -84,12 +84,16 @@ In operator (broker) mode, MeshSync publishes resource events to the NATS subjec
 
 ## Health and status
 
-When it starts, MeshSync serves two HTTP endpoints on port `11000`:
+MeshSync v1.0.3 serves two HTTP endpoints on port `11000`:
 
 - `GET /healthz` - liveness; always returns `200` while the process is alive.
 - `GET /readyz` - startup readiness; see the
   [Broker configuration guide]({{< ref "guides/infrastructure-management/configuring-operator-meshsync-broker.md#health-endpoints-and-probes" >}})
   for its semantics.
+
+For development builds, see the
+[diagnostics]({{< ref "configuring-operator-meshsync-broker.md" >}}#discovery-diagnostics-in-development-builds)
+to check watched resources, cached objects and dropped events.
 
 # Scalability and Performance
 
